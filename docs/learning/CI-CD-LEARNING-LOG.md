@@ -1425,3 +1425,45 @@ This preserves the existing Java Extent report implementation and its dependenci
 - [ ] Confirm the publish job remains skipped on this learning branch and `master` remains untouched.
 
 **Session takeaway:** The most reliable fix is often to remove an unnecessary dependency boundary, not to add retries around it.
+
+
+---
+
+## Run #83 — Extent wrapper lifecycle and working-directory defect (13 December 2026)
+
+Workflow: [Run #83](https://github.com/kkmahajan/quality-engineering-framework/actions/runs/49118446120)  
+Commit under test: `3e6d554b94240cc2571c2574dd82d43a27cf16b7`
+
+### Observed failure
+
+- The offline validation job failed in `reporting-tools` while running the new `ExtentReportGenerationTest`.
+- The wrapper executed during ordinary `mvn clean test`, before cross-job Allure evidence exists. This caused the wrapper to fail and prevented downstream build/API/Selenium/Playwright jobs from starting.
+- The report aggregation job did successfully combine Allure results under `automation-parent/target/combined-allure-results` and generate Allure HTML.
+- The Extent wrapper then looked under `automation-parent/reporting-tools/target/combined-allure-results` and failed because Maven Surefire runs the test with the module base directory as its working directory. Passing `.` as the reactor path therefore resolved to the wrong directory.
+- The aggregation artifact still uploaded; the quality gate correctly failed because validation and report aggregation were not successful.
+
+### Correction
+
+1. Gate the JUnit wrapper with `@EnabledIfSystemProperty(named = "reporting.generate", matches = "true")`. It is skipped in normal validation and only executes when explicitly enabled in the aggregation job.
+2. Pass `-Dreporting.generate=true` only in the report aggregation Maven command.
+3. Pass `-Dreporting.reactor=..` because the wrapper runs from the `reporting-tools` module directory; its parent is the automation reactor root containing `target/combined-allure-results`.
+4. Keep the quality gate strict and retain `if: always()` evidence upload/aggregation behavior.
+
+Updated aggregation command:
+
+```bash
+mvn -B -ntp -pl reporting-tools test \
+  -Dreporting.generate=true \
+  -Dreporting.reactor=.. \
+  -Dreporting.extent.output=reports/latest/extent/index.html
+```
+
+### Validation still required
+
+- [ ] Fresh workflow: offline validation succeeds with the Extent wrapper skipped.
+- [ ] Build, API, Selenium and Playwright jobs start and complete.
+- [ ] Aggregation runs the wrapper against `automation-parent/target/combined-allure-results`.
+- [ ] Extent HTML and attachments are generated in `reports/latest/extent`.
+- [ ] Quality gate passes only when every required suite and report stage succeeds.
+
+**Lead SDET principle:** A test helper must be scoped to the lifecycle that owns its prerequisites; otherwise, the helper becomes an accidental build blocker.
