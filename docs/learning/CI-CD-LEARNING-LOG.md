@@ -1569,3 +1569,60 @@ The category verifier remains unchanged and is still required to prove that ever
 - [ ] Confirm GitHub Pages publication remains skipped on the learning branch and `master` remains untouched.
 
 **Session takeaway:** A pipeline is only as reliable as its artifact handoffs. Validate the consumer's actual filesystem path; do not weaken the gate to work around a path defect.
+
+
+---
+
+## Run #85 — Maven JAR plugin rate-limit failure and deterministic plugin pinning (13 December 2026)
+
+Workflow: [Run #85](https://github.com/kkmahajan/quality-engineering-framework/actions/runs/49135278993)  
+Branch: `learning/ci-cd-quality-gates`  
+Commit under test: `cb14a7aaaa3f729c5e469f646e3ebe471595263d`
+
+### Runtime results
+
+| Stage | Result |
+|---|---|
+| Offline unit validation | Success |
+| Application packaging | Failure |
+| API / Selenium / Playwright | Skipped because build failed |
+| Allure + Extent + dashboard aggregation | Success |
+| Aggregate evidence upload/download | Success |
+| Quality gate | Failure (correctly rejected build failure and skipped suites) |
+| GitHub Pages publication | Skipped |
+
+### Root cause
+
+The `Package sample app` step failed while Maven resolved the default lifecycle plugin `org.apache.maven.plugins:maven-jar-plugin:3.5.1`. Maven Central returned HTTP 429 on repeated requests. The error was a plugin-resolution failure, not an application compilation error or test assertion failure.
+
+The parent POM pinned the compiler and Surefire plugins but did not pin the JAR plugin. This allowed the Maven lifecycle's default plugin binding/version to become an implicit external dependency in the build job. The runner cache did not satisfy the required POM for that version.
+
+### Correction
+
+1. Pin `maven-jar-plugin` explicitly in parent `pluginManagement` (version 3.4.2) so the lifecycle's JAR packaging plugin is deterministic and shared by modules.
+2. Upgrade `actions/setup-java` from v4 to v5 in the workflow to move away from the deprecated action release and retain Maven dependency caching.
+3. Keep the strict build/test/report quality gate unchanged. A build failure must continue to skip suites that require its artifact and must fail the overall gate.
+
+**Important limitation:** An explicit version controls which plugin is selected, but does not guarantee Maven Central will not rate-limit a cold download. The new version must be exercised in a fresh run; if it also receives HTTP 429, the next engineering action should be to improve plugin cache warm-up/cache reuse or use a controlled Maven mirror, not to label the build successful.
+
+### Lead SDET one-liners
+
+- **Pin lifecycle plugins explicitly; implicit defaults are hidden build dependencies.**
+- **A repository rate limit is an infrastructure failure, not an application defect.**
+- **A skipped suite is not a passing suite; preserve the strict release gate.**
+- **Change the smallest build boundary, then prove it with a fresh run.**
+
+### Validation still required
+
+- [x] Identify HTTP 429 while resolving `maven-jar-plugin:3.5.1` as the first failure.
+- [x] Confirm report generation and artifact upload succeeded independently of build failure.
+- [x] Confirm quality gate rejected the failed build and skipped suites.
+- [x] Pin Maven JAR plugin version in parent plugin management.
+- [x] Upgrade setup-java action reference to v5.
+- [ ] Run the workflow again on `learning/ci-cd-quality-gates`.
+- [ ] Verify Maven JAR plugin resolution and sample-app packaging.
+- [ ] Verify all API, Selenium and Playwright suites execute.
+- [ ] Verify report aggregation and strict quality gate.
+- [ ] Confirm `master` remains untouched.
+
+**Session takeaway:** The pipeline must make build-tool dependencies explicit and must never confuse external repository failure with application quality.
