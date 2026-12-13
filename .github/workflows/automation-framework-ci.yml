@@ -322,9 +322,9 @@ jobs:
 
       - name: Install Playwright Chromium
         run: |
-          mvn -B -ntp -pl ui-tests org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath -Dmdep.outputFile="$GITHUB_WORKSPACE/automation-parent/ui-tests/target/playwright-classpath.txt"
-          test -s ui-tests/target/playwright-classpath.txt
-          java -cp "$(cat ui-tests/target/playwright-classpath.txt)" com.microsoft.playwright.CLI install --with-deps chromium
+          # Keep the Node CLI version aligned with the Java Playwright dependency (1.56.0).
+          npm install --no-save --prefix target/playwright-cli playwright@1.56.0
+          target/playwright-cli/node_modules/.bin/playwright install --with-deps chromium
 
       - name: Run Playwright UI tests
         run: mvn -B -ntp -pl ui-tests test -Dplaywright.tests=true -Dapp.baseUrl=$APP_BASE_URL '-Dcucumber.filter.tags=@playwright'
@@ -442,10 +442,7 @@ jobs:
           npm install --no-save --prefix target/report-cli allure-commandline@2.34.1
           python3 reporting-tools/classify_results.py target/combined-allure-results
           target/report-cli/node_modules/.bin/allure generate target/combined-allure-results --clean -o reports/latest/allure
-          mvn -B -ntp -pl reporting-tools compile
-          mvn -B -ntp -pl reporting-tools org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath -Dmdep.outputFile="$GITHUB_WORKSPACE/automation-parent/reporting-tools/target/reporting-classpath.txt"
-          test -s reporting-tools/target/reporting-classpath.txt
-          java -cp "reporting-tools/target/classes:$(cat reporting-tools/target/reporting-classpath.txt)" org.example.automation.reporting.ExtentReportGenerator . reports/latest/extent/index.html
+          mvn -B -ntp -pl reporting-tools test -Dreporting.reactor=. -Dreporting.extent.output=reports/latest/extent/index.html
           touch reports/latest/.nojekyll
           python3 reporting-tools/build_dashboard.py target/combined-allure-results reports/latest/index.html reports/latest/allure
           cp evidence-status/artifacts.json reports/latest/artifact-status.json
