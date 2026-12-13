@@ -1090,3 +1090,114 @@ These are the concise principles and mental models from today's learning. Keep t
 25. Next step: inspect the current workflow and module commands, design the job/result/artifact contract, then implement incrementally on this learning branch.
 
 **End-of-day takeaway:** A Lead SDET does not simply make tests run in CI. A Lead SDET engineers trustworthy evidence and a release decision that the team can safely rely on.
+
+
+---
+
+## Session 5 — CI execution, failure diagnosis and Playwright setup correction (13 December 2026)
+
+### Run #80 — observed failure-path validation
+
+Workflow run: [#80](https://github.com/kkmahajan/quality-engineering-framework/actions/runs/49093887331)  
+Branch: `learning/ci-cd-quality-gates`  
+Source commit: `f552864d0e5be16f43ecc80d913a984906fa33da`
+
+**Observed job outcomes**
+
+| Job | Result | Evidence / interpretation |
+|---|---|---|
+| Compile and run offline tests | Success | Unit-test evidence uploaded |
+| Build and verify application artifact | Success | Executable JAR built, SHA-256 verified and artifact uploaded |
+| API integration and schema tests | Success | Downloaded and verified the same app artifact; readiness and API tests passed |
+| Selenium UI tests | Success | Downloaded and verified the same artifact; browser setup and Selenium tests passed |
+| Playwright UI tests | Failure | Failed during Maven dependency-classpath setup, before Playwright tests executed |
+| Aggregate test evidence and generate reports | Success | Available evidence aggregated; Allure and Extent reports generated and uploaded |
+| Evaluate release quality gate | Failure | Correctly rejected the run because the required Playwright job failed |
+| Deploy reports to GitHub Pages | Skipped | Publication condition/gate prevented deployment |
+
+Aggregated report artifact: [aggregated-test-reports-80](https://github.com/kkmahajan/quality-engineering-framework/actions/runs/49093887331/artifacts/16668245430).
+
+### Root cause — Maven plugin prefix resolution
+
+The failing Playwright setup command was:
+
+```bash
+mvn -B -ntp -pl ui-tests dependency:build-classpath \
+  -Dmdep.outputFile=target/playwright-classpath.txt
+```
+
+Maven returned:
+
+```text
+No plugin found for prefix 'dependency'
+```
+
+This is a Maven plugin-prefix resolution failure. It is not evidence of a Playwright browser defect, an application readiness problem, or a failing UI assertion. The Playwright test command was never reached; classify this run as a required suite that did not start, not as a completed test run with zero failures.
+
+The workflow job had already downloaded and checksum-verified the application artifact and started the application successfully. The setup failure was isolated to resolving/invoking the Maven Dependency Plugin.
+
+### Fix applied to the workflow
+
+The Playwright setup now invokes the dependency plugin using fully qualified Maven coordinates and a pinned version. It also writes the classpath file to an explicit absolute workspace path and checks that the file exists and is non-empty before invoking the Playwright CLI:
+
+```bash
+mvn -B -ntp -pl ui-tests \
+  org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
+  -Dmdep.outputFile="$GITHUB_WORKSPACE/automation-parent/ui-tests/target/playwright-classpath.txt"
+
+test -s ui-tests/target/playwright-classpath.txt
+
+java -cp "$(cat ui-tests/target/playwright-classpath.txt)" \
+  com.microsoft.playwright.CLI install --with-deps chromium
+```
+
+**Why this correction is appropriate**
+- Fully qualified plugin coordinates avoid relying on Maven's short-prefix discovery for `dependency`.
+- Pinning the plugin version makes the invoked build plugin explicit and repeatable.
+- The absolute output path removes ambiguity about Maven's module working directory versus the workflow's shell working directory.
+- The non-empty file assertion fails early with a clear setup boundary if classpath generation does not produce its expected output.
+
+**Important:** the workflow edit is committed, but this correction is not yet runtime-verified. A new workflow run must confirm plugin resolution, classpath-file creation, Chromium installation, actual Playwright test execution and the final quality-gate result.
+
+### Implementation commit
+
+- Commit: `82cf724a139f00417556f9308f12556dd8ef68ec`
+- Message: `ci: resolve Playwright dependency plugin explicitly`
+- File changed: `.github/workflows/automation-framework-ci.yml`
+- Branch: `learning/ci-cd-quality-gates`
+- `master` was not changed.
+
+### Learning outcomes
+
+1. A failed job does not automatically mean a test assertion failed. Identify the exact failed step and whether the test process actually started.
+2. A green report-generation job means the report was generated; it does not certify that all required suites passed.
+3. A required suite that cannot start is a blocking quality-gate failure.
+4. Independent suites should continue and preserve their evidence even when another suite fails during setup.
+5. Diagnose Maven plugin resolution separately from dependency download, browser installation, application readiness and test execution.
+6. Pin build plugins and invoke them explicitly when reproducibility and reliable CI execution matter.
+7. Validate generated intermediate files before passing them to the next tool or process.
+8. A proposed fix is not a verified fix until the workflow executes the corrected path successfully.
+
+### Lead SDET one-liners
+
+- **A failed job is a symptom; the failed step and its execution boundary identify the cause.**
+- **Never label setup failure as test failure—or mistake it for a passing test suite.**
+- **A suite that never started cannot provide a pass.**
+- **Make every handoff explicit: command, output path, file-existence check, then consumer.**
+- **A fix is a hypothesis until a new run proves it.**
+- **Keep the failure evidence, correct the smallest faulty boundary, and rerun the complete gate.**
+
+### Current status and next validation
+
+- [x] Load and review the complete existing CI/CD learning log (1,093 lines before this addition).
+- [x] Inspect the current workflow and UI Maven module POM.
+- [x] Record Run #80 outcomes, exact Maven error, diagnosis and proposed correction.
+- [x] Update the Playwright dependency-classpath setup on the learning branch.
+- [ ] Trigger a new workflow run on `learning/ci-cd-quality-gates`.
+- [ ] Confirm Maven Dependency Plugin 3.8.1 resolves and creates the expected classpath file.
+- [ ] Confirm Chromium installation succeeds.
+- [ ] Confirm Playwright tests actually execute and publish evidence.
+- [ ] Confirm report aggregation and quality-gate behavior on the new run.
+- [ ] If the run is green, record the successful run ID and final verification; if not, diagnose the next failing boundary without weakening the gate.
+
+**Session 5 takeaway:** A trustworthy CI pipeline makes setup, execution, evidence and release eligibility separately observable. Correct the failure at its source, then prove the correction with a fresh end-to-end run.
