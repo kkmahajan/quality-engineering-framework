@@ -1201,3 +1201,137 @@ java -cp "$(cat ui-tests/target/playwright-classpath.txt)" \
 - [ ] If the run is green, record the successful run ID and final verification; if not, diagnose the next failing boundary without weakening the gate.
 
 **Session 5 takeaway:** A trustworthy CI pipeline makes setup, execution, evidence and release eligibility separately observable. Correct the failure at its source, then prove the correction with a fresh end-to-end run.
+
+
+---
+
+## Session 5 — Run #81 aggregation failure and Extent launcher correction (13 December 2026)
+
+### Run #81 — runtime verification of the Playwright correction
+
+Workflow run: [#81](https://github.com/kkmahajan/quality-engineering-framework/actions/runs/49094818231)  
+Branch: `learning/ci-cd-quality-gates`  
+Source commit: `006c325d0534584f723d879b8c202dda09fee053`
+
+**Observed job outcomes**
+
+| Job | Result | Evidence / interpretation |
+|---|---|---|
+| Compile and run offline tests | Success | Unit evidence uploaded |
+| Build and verify application artifact | Success | Application JAR built and checksum verified |
+| API integration and schema tests | Success | API suite completed and evidence uploaded |
+| Selenium UI tests | Success | Selenium suite completed and evidence uploaded |
+| Playwright UI tests | Success | Dependency classpath generated, Chromium installed, tests executed and evidence uploaded |
+| Download and combine evidence | Success | All four evidence artifacts downloaded; Allure results combined |
+| Allure HTML generation | Success | Allure report generated successfully |
+| Extent report generation | Failure | Maven exec plugin resolution failed after Maven Central returned HTTP 429 |
+| Upload aggregated evidence | Success | Partial aggregate artifact uploaded |
+| Quality gate | Failure | Correctly rejected the run because report aggregation failed |
+| GitHub Pages publication | Skipped | Quality gate did not pass |
+
+Aggregated artifact: [aggregated-test-reports-81](https://github.com/kkmahajan/quality-engineering-framework/actions/runs/49094818231/artifacts/16667584036).
+
+### Playwright correction — now runtime-verified
+
+Run #81 confirms the Run #80 correction worked:
+- Maven Dependency Plugin 3.8.1 was invoked with fully qualified coordinates.
+- The Playwright classpath file was created and passed the non-empty file check.
+- Chromium installation completed.
+- The Playwright UI test command ran successfully.
+- Playwright evidence was uploaded.
+
+The earlier Playwright setup failure is therefore closed.
+
+### Root cause — Extent launcher depended on Maven exec plugin resolution
+
+The aggregation step ran:
+
+```bash
+mvn -B -ntp -pl reporting-tools compile exec:java \
+  -Dexec.mainClass=org.example.automation.reporting.ExtentReportGenerator \
+  -Dexec.args=". reports/latest/extent/index.html"
+```
+
+The logs show repeated HTTP 429 responses from Maven Central while Maven attempted to resolve `org.codehaus.mojo:exec-maven-plugin:3.5.0` and plugin-prefix metadata. Maven then ended with:
+
+```text
+No plugin found for prefix 'exec'
+Could not transfer artifact org.codehaus.mojo:exec-maven-plugin:pom:3.5.0
+HTTP Status: 429
+```
+
+Allure classification and Allure HTML generation had already succeeded. The failure occurred only when launching the Extent generator. This is a Maven plugin-resolution / external repository rate-limit failure, not evidence of a defect in `ExtentReportGenerator.java` or in the test results.
+
+### Correction applied
+
+The workflow no longer uses `exec:java`. It now compiles the reporting module, builds its runtime dependency classpath using the fully qualified Maven Dependency Plugin 3.8.1 goal, checks the generated classpath file, and launches the generator directly with Java:
+
+```bash
+mvn -B -ntp -pl reporting-tools compile
+mvn -B -ntp -pl reporting-tools \
+  org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
+  -Dmdep.outputFile="$GITHUB_WORKSPACE/automation-parent/reporting-tools/target/reporting-classpath.txt"
+
+test -s reporting-tools/target/reporting-classpath.txt
+
+java -cp "reporting-tools/target/classes:$(cat reporting-tools/target/reporting-classpath.txt)" \
+  org.example.automation.reporting.ExtentReportGenerator . reports/latest/extent/index.html
+```
+
+The unused `exec-maven-plugin` declaration was also removed from `reporting-tools/pom.xml`.
+
+**Why this is a better boundary**
+- The generator is an ordinary Java main class; it does not require Maven's exec plugin to run.
+- Compilation remains a Maven lifecycle operation.
+- Runtime dependencies are assembled explicitly into a classpath.
+- The Java process is launched directly, avoiding exec-plugin prefix discovery and resolution.
+- The classpath file is checked before it is consumed.
+
+This is a targeted workaround for an unnecessary plugin-resolution dependency. It does not eliminate the possibility of Maven Central rate limiting other uncached dependencies or plugins.
+
+### Implementation commits
+
+1. Workflow launcher correction:
+   - Commit: `3e0e05f8dce7eba0e36271ea038fee8c029961f9`
+   - Message: `ci: run Extent report generator without exec plugin`
+   - File: `.github/workflows/automation-framework-ci.yml`
+
+2. Remove unused exec plugin declaration:
+   - Commit: `073f9fe4d7d03f4d362921a0e0e5e87cd99c1686`
+   - Message: `build: remove unused Maven exec plugin`
+   - File: `automation-parent/reporting-tools/pom.xml`
+
+Both commits are on `learning/ci-cd-quality-gates`. `master` remains untouched.
+
+### Learning outcomes
+
+1. A workflow can pass every test suite and still fail its delivery pipeline because reporting infrastructure is part of the required gate.
+2. Read the first meaningful failure in the job log; the final Maven prefix error was downstream of HTTP 429 responses.
+3. Do not attribute a dependency-resolution failure to the Java report generator without evidence.
+4. Prefer the simplest execution mechanism that matches the task. A Java main class does not need a Maven execution plugin if its classes and runtime dependencies are already available.
+5. Keep report generation and quality-gate evaluation separate: the report artifact remains useful diagnostic evidence, but a failed report job must continue to block publication.
+6. A workaround that removes one external plugin dependency still needs a fresh end-to-end run to prove it.
+
+### Lead SDET one-liners
+
+- **A green test suite is necessary; a trustworthy delivery pipeline also needs reliable evidence processing.**
+- **Diagnose the first failed dependency boundary, not merely Maven's final error message.**
+- **Do not add a build plugin when the runtime only needs a Java classpath.**
+- **Use the smallest execution mechanism that satisfies the requirement.**
+- **Preserve partial reports, but never let partial reporting authorize publication.**
+- **A correction is not complete until a fresh run proves the entire downstream path.**
+
+### Current status and next validation
+
+- [x] Verify Playwright setup and test execution on Run #81.
+- [x] Confirm all four required test suites passed on Run #81.
+- [x] Identify Maven Central HTTP 429 as the trigger for Extent launcher failure.
+- [x] Replace `exec:java` with direct Java execution and explicit runtime classpath generation.
+- [x] Remove the unused Maven exec plugin declaration.
+- [ ] Run the workflow again on `learning/ci-cd-quality-gates`.
+- [ ] Verify reporting module compilation and dependency classpath generation.
+- [ ] Verify Extent HTML generation and dashboard generation.
+- [ ] Verify aggregate artifact contents and quality-gate result.
+- [ ] Confirm report publication remains blocked on any required failure.
+
+**Session takeaway:** Tests, evidence collection, report generation and release approval are separate reliability boundaries. A pipeline is only as trustworthy as its least reliable required boundary.
