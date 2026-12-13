@@ -547,20 +547,3 @@ jobs:
       - name: Deploy HTML reports to GitHub Pages
         id: pages
         uses: actions/deploy-pages@v4
-  # GitHub Pages must be enabled with Source: GitHub Actions in Settings > Pages.
-  # The report directory is deployed as the site root: /, /allure/, /extent/.
-  publish:
-    name: Deploy reports to GitHub Pages
-    needs: test
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
-    runs-on: ubuntu-24.04
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
-    steps:
-      - name: Deploy HTML reports to GitHub Pages
-        id: pages
-        uses: actions/deploy-pages@v4
