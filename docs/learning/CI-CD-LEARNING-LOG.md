@@ -1467,3 +1467,105 @@ mvn -B -ntp -pl reporting-tools test \
 - [ ] Quality gate passes only when every required suite and report stage succeeds.
 
 **Lead SDET principle:** A test helper must be scoped to the lifecycle that owns its prerequisites; otherwise, the helper becomes an accidental build blocker.
+
+---
+
+## Run #84 — successful suites and reports; quality-gate path correction (13 December 2026)
+
+Workflow: [Run #84](https://github.com/kkmahajan/quality-engineering-framework/actions/runs/49134357672)  
+Branch: `learning/ci-cd-quality-gates`  
+Commit under test: `c7a732a0f15f08bdefae01674d2d76223997a9b5`
+
+### Runtime results
+
+| Stage | Result |
+|---|---|
+| Offline unit validation | Success |
+| Application build and checksum verification | Success |
+| API tests | Success |
+| Selenium UI tests | Success |
+| Playwright UI tests | Success |
+| Allure report generation | Success |
+| Extent report generation | Success |
+| Dashboard generation | Success |
+| Aggregate evidence artifact upload | Success |
+| Quality gate | Failure |
+| GitHub Pages publication | Skipped |
+
+The Run #83 corrections are now runtime-verified:
+- The Extent wrapper did not block ordinary offline validation.
+- Playwright Chromium installation and the Playwright test command completed.
+- The reporting job combined the evidence and generated Allure, Extent and dashboard reports.
+- The aggregate artifact uploaded and was successfully downloaded by the quality-gate job.
+
+Aggregate artifact: [aggregated-test-reports-84](https://github.com/kkmahajan/quality-engineering-framework/actions/runs/49134357672/artifacts/16685235106).
+
+### Root cause — quality-gate artifact paths were relative to the wrong directory
+
+The quality-gate job downloads the artifact to:
+
+```text
+automation-parent/gate-evidence/
+```
+
+However, the shell step has no `working-directory: automation-parent` setting and therefore executes from the repository root. It incorrectly checked:
+
+```bash
+STATUS_FILE="gate-evidence/evidence-status/artifacts.json"
+RESULTS_DIR="gate-evidence/target/combined-allure-results"
+```
+
+Those paths resolve to repository-root locations that do not exist. Because the step uses `set -euo pipefail`, the first `test -s` check exits before the category verifier runs. The job log therefore shows all upstream job/artifact statuses as successful, followed by exit code 1 without verifier output.
+
+### Independent artifact inspection
+
+The aggregate ZIP was downloaded and inspected. It contains:
+- `evidence-status/artifacts.json`, with Unit, API, Selenium and Playwright artifact downloads all marked `success`.
+- 83 Allure result JSON files.
+- Combined attachments and the generated reports.
+
+Running the repository's `verify_results.py` logic against the extracted artifact produced:
+
+| Category | Executed | Skipped |
+|---|---:|---:|
+| Unit | 29 | 0 |
+| API | 23 | 15 |
+| Selenium | 5 | 10 |
+| Playwright | 1 | 0 |
+
+Every required category has at least one executed test. The skipped API/Selenium records do not invalidate the categories because those categories also contain executed tests.
+
+### Correction applied
+
+Keep the quality-gate shell step rooted at the repository root and make the two paths explicitly include the `automation-parent/` prefix:
+
+```bash
+STATUS_FILE="automation-parent/gate-evidence/evidence-status/artifacts.json"
+RESULTS_DIR="automation-parent/gate-evidence/target/combined-allure-results"
+```
+
+The category verifier remains unchanged and is still required to prove that every category actually executed at least one test. The gate remains strict: it must reject failed jobs, missing artifacts, missing evidence categories and zero-execution categories.
+
+### Lead SDET one-liners
+
+- **A correct artifact can still fail a pipeline when its consumer resolves the wrong path.**
+- **Every producer-consumer handoff must agree on both the artifact contract and the consumer's working directory.**
+- **A green suite is not enough; the gate must verify the evidence it actually downloaded.**
+- **Fix the path contract, not the quality policy.**
+
+### Current status and next validation
+
+- [x] Confirm Run #84 offline validation, build and all three integration/UI suites succeeded.
+- [x] Confirm Playwright Chromium installation and test execution succeeded.
+- [x] Confirm Allure, Extent and dashboard generation succeeded.
+- [x] Confirm aggregate artifact upload and quality-gate download succeeded.
+- [x] Download and inspect the aggregate artifact independently.
+- [x] Re-run category verification against the extracted artifact; all required categories have executed tests.
+- [x] Identify repository-root vs `automation-parent/` path mismatch in the quality-gate shell step.
+- [x] Correct the two quality-gate paths on this learning branch.
+- [ ] Trigger a fresh workflow run on `learning/ci-cd-quality-gates`.
+- [ ] Confirm the gate reads artifact status and combined Allure results from the corrected paths.
+- [ ] Confirm the category verifier passes and the overall quality gate becomes successful.
+- [ ] Confirm GitHub Pages publication remains skipped on the learning branch and `master` remains untouched.
+
+**Session takeaway:** A pipeline is only as reliable as its artifact handoffs. Validate the consumer's actual filesystem path; do not weaken the gate to work around a path defect.
