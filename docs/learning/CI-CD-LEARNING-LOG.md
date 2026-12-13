@@ -1629,3 +1629,58 @@ The parent POM pinned the compiler and Surefire plugins but did not pin the JAR 
 - [ ] Confirm `master` remains untouched.
 
 **Session takeaway:** The pipeline must make build-tool dependencies explicit and must never confuse external repository failure with application quality.
+
+
+---
+
+## Run #86 — pinned JAR plugin still blocked by Maven Central HTTP 429 (13 December 2026)
+
+Workflow: [Run #86](https://github.com/kkmahajan/quality-engineering-framework/actions/runs/49136381081)  
+Branch: `learning/ci-cd-quality-gates`  
+Commit under test: `68b8adca13998fa10c3d85565edc28cfbd8a3ab2`
+
+### Runtime results
+
+| Stage | Result |
+|---|---|
+| Offline unit validation | Success |
+| Application packaging | Failure |
+| API / Selenium / Playwright | Skipped because build failed |
+| Allure + Extent aggregation | Success |
+| Aggregate artifact upload and quality-gate download | Success; SHA-256 verified |
+| Quality gate | Failure (correctly rejected failed build and skipped suites) |
+| GitHub Pages publication | Skipped |
+
+### Root cause and correction assessment
+
+The build now requests the explicitly pinned `org.apache.maven.plugins:maven-jar-plugin:3.4.2`, proving the POM version pin is active. Maven Central returned HTTP 429 for the plugin POM on all three logged attempts; Maven ended with `PluginResolutionException`. Therefore the prior change from 3.5.1 to 3.4.2 did not address the actual rate-limit problem. It only made the selected version explicit.
+
+The `actions/setup-java@v5` action is present in the build job and its cache configuration is active, but this run does not demonstrate a warm cache for the JAR plugin. The plugin POM was unavailable from the repository and the build stopped before packaging, checksum creation, or artifact upload.
+
+The quality gate downloaded the aggregate artifact successfully and verified its SHA-256. It then correctly stopped at the required-job-result check because build was `failure` and API/Selenium/Playwright were `skipped`. It did not reach artifact-manifest or executed-category validation.
+
+### Engineering decision
+
+Do not keep changing JAR plugin versions: the failure is external repository throttling, not a version-specific plugin defect. Next investigate a controlled Maven Central mirror or repository proxy for Maven plugin resolution, while preserving dependency checksum/integrity verification. Apply the mirror consistently to Maven invocations that need remote artifacts. Validate the mirror endpoint before committing the configuration. Do not weaken the build or quality gate, and do not classify skipped suites as passed.
+
+### Lead SDET one-liners
+
+- **A version pin controls selection; it does not guarantee artifact availability.**
+- **Repeated 429s require a repository strategy, not another plugin-version guess.**
+- **A report can be complete even when the test pipeline is incomplete; keep those statuses separate.**
+- **A skipped suite is missing evidence, never a green result.**
+
+### Validation still required
+
+- [x] Confirm the pinned JAR plugin version was requested by Maven.
+- [x] Confirm HTTP 429 is the first build failure.
+- [x] Confirm report aggregation and aggregate artifact download succeeded.
+- [x] Confirm the quality gate rejected the build and skipped suites.
+- [ ] Validate a controlled Maven Central mirror or repository proxy.
+- [ ] Re-run packaging and confirm the application JAR/checksum artifact is created.
+- [ ] Verify API, Selenium and Playwright all execute.
+- [ ] Verify the gate reaches artifact-manifest and executed-category checks.
+- [ ] Confirm final quality gate passes only when all required conditions pass.
+- [ ] Confirm `master` remains untouched.
+
+**Session takeaway:** A version pin makes dependency selection deterministic; reliable builds also require a reachable, controlled artifact repository.
