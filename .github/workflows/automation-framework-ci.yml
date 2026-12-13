@@ -442,7 +442,10 @@ jobs:
           npm install --no-save --prefix target/report-cli allure-commandline@2.34.1
           python3 reporting-tools/classify_results.py target/combined-allure-results
           target/report-cli/node_modules/.bin/allure generate target/combined-allure-results --clean -o reports/latest/allure
-          mvn -B -ntp -pl reporting-tools compile exec:java -Dexec.mainClass=org.example.automation.reporting.ExtentReportGenerator -Dexec.args=". reports/latest/extent/index.html"
+          mvn -B -ntp -pl reporting-tools compile
+          mvn -B -ntp -pl reporting-tools org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath -Dmdep.outputFile="$GITHUB_WORKSPACE/automation-parent/reporting-tools/target/reporting-classpath.txt"
+          test -s reporting-tools/target/reporting-classpath.txt
+          java -cp "reporting-tools/target/classes:$(cat reporting-tools/target/reporting-classpath.txt)" org.example.automation.reporting.ExtentReportGenerator . reports/latest/extent/index.html
           touch reports/latest/.nojekyll
           python3 reporting-tools/build_dashboard.py target/combined-allure-results reports/latest/index.html reports/latest/allure
           cp evidence-status/artifacts.json reports/latest/artifact-status.json
