@@ -442,7 +442,7 @@ jobs:
           npm install --no-save --prefix target/report-cli allure-commandline@2.34.1
           python3 reporting-tools/classify_results.py target/combined-allure-results
           target/report-cli/node_modules/.bin/allure generate target/combined-allure-results --clean -o reports/latest/allure
-          mvn -B -ntp -pl reporting-tools test -Dreporting.reactor=. -Dreporting.extent.output=reports/latest/extent/index.html
+          mvn -B -ntp -pl reporting-tools test -Dreporting.generate=true -Dreporting.reactor=.. -Dreporting.extent.output=reports/latest/extent/index.html
           touch reports/latest/.nojekyll
           python3 reporting-tools/build_dashboard.py target/combined-allure-results reports/latest/index.html reports/latest/allure
           cp evidence-status/artifacts.json reports/latest/artifact-status.json
