@@ -1335,3 +1335,93 @@ Both commits are on `learning/ci-cd-quality-gates`. `master` remains untouched.
 - [ ] Confirm report publication remains blocked on any required failure.
 
 **Session takeaway:** Tests, evidence collection, report generation and release approval are separate reliability boundaries. A pipeline is only as trustworthy as its least reliable required boundary.
+
+
+---
+
+## Session 5 — Run #82 Maven Central rate limit and dependency-plugin removal (13 December 2026)
+
+### Run #82 — repeated infrastructure failure
+
+Workflow run: [#82](https://github.com/kkmahajan/quality-engineering-framework/actions/runs/49098408774)  
+Branch at the time of the run: `learning/ci-cd-quality-gates`
+
+**Observed results**
+- Offline validation, application build, API tests and Selenium tests succeeded.
+- Playwright downloaded and checksum-verified the application JAR, started the app and passed readiness checks.
+- Playwright setup then failed while resolving `maven-dependency-plugin:3.8.1`.
+- Maven Central returned HTTP 429 repeatedly; Chromium installation and Playwright test execution were never reached.
+- Report aggregation compiled the reporting module, but failed at the same dependency-plugin resolution step. The Extent generator did not run.
+- Partial aggregate evidence was uploaded; the quality gate failed and publication was skipped.
+
+This is a repository rate-limit/setup failure. It is not a Playwright assertion failure and does not establish a defect in the Extent generator.
+
+### Why the previous correction was insufficient
+
+The Run #81 correction removed the Maven Exec Plugin, but replaced it with the Maven Dependency Plugin to construct a runtime classpath. Run #82 proved that this still left two required jobs dependent on downloading an uncached Maven plugin. Fully qualified plugin coordinates solve prefix discovery; they do not solve artifact availability or HTTP 429 responses.
+
+### New correction — remove the extra Maven plugin dependency
+
+**Playwright browser installation**
+- The Java UI module uses Playwright 1.56.0.
+- Install the matching Node Playwright CLI version 1.56.0 using npm.
+- Run its Chromium installer directly.
+- This removes the Maven Dependency Plugin from the browser-install path while keeping the Node CLI and Java library versions aligned.
+
+Workflow command:
+
+```bash
+npm install --no-save --prefix target/playwright-cli playwright@1.56.0
+target/playwright-cli/node_modules/.bin/playwright install --with-deps chromium
+```
+
+**Extent report generation**
+- Add JUnit Jupiter as a test-scoped dependency of the reporting module.
+- Add a small JUnit test wrapper that invokes the existing `ExtentReportGenerator.main(...)`.
+- Run that wrapper through the existing Maven Surefire test lifecycle.
+- Surefire supplies the module's resolved test classpath, so no separate Dependency Plugin or hand-built classpath is required.
+
+Workflow command:
+
+```bash
+mvn -B -ntp -pl reporting-tools test \
+  -Dreporting.reactor=. \
+  -Dreporting.extent.output=reports/latest/extent/index.html
+```
+
+This preserves the existing Java Extent report implementation and its dependencies. It changes only how the generator is launched.
+
+### Engineering rationale and trade-offs
+
+1. Avoid relying on an additional Maven plugin solely to assemble a classpath.
+2. Reuse the existing Surefire execution mechanism already used by the test modules.
+3. Keep Playwright's Node CLI and Java binding on the same release version to avoid browser-revision mismatch.
+4. Do not build a classpath by indiscriminately concatenating every JAR in the Maven cache; that can introduce duplicate versions and classpath-order ambiguity.
+5. Keep report aggregation under `if: always()`, preserve partial evidence, and retain the strict quality gate. A reporting launcher failure must still block publication.
+
+**Runtime validation is pending.** These source changes must be exercised by a fresh workflow run. npm registry availability, browser installation, report generation and the final gate have not yet been proven by a new run.
+
+### Lead SDET one-liners
+
+- **A fully qualified plugin coordinate fixes discovery, not availability.**
+- **Do not add a plugin just to assemble a classpath when the build lifecycle already owns that classpath.**
+- **Align browser tooling versions with the language binding that consumes the browser.**
+- **Remove unnecessary infrastructure dependencies instead of endlessly retrying a fragile dependency.**
+- **A workaround is not verified until the downstream consumer runs successfully.**
+- **Keep the gate strict while making evidence collection resilient.**
+
+### Current status and next validation
+
+- [x] Identify repeated Maven Central HTTP 429 failures in Run #82.
+- [x] Remove Maven Dependency Plugin usage from Playwright browser setup.
+- [x] Route Extent generator execution through Maven Surefire.
+- [x] Keep the existing Extent generator and report content implementation unchanged.
+- [ ] Run a fresh workflow on `learning/ci-cd-quality-gates`.
+- [ ] Verify npm installs Playwright CLI 1.56.0 and Chromium installation succeeds.
+- [ ] Verify the Playwright suite actually executes and uploads evidence.
+- [ ] Verify the reporting module's Surefire wrapper runs and creates `reports/latest/extent/index.html`.
+- [ ] Verify Allure, Extent and dashboard outputs are uploaded.
+- [ ] Verify the quality gate passes only when every required suite and report job succeeds.
+- [ ] Confirm the publish job remains skipped on this learning branch and `master` remains untouched.
+
+**Session takeaway:** The most reliable fix is often to remove an unnecessary dependency boundary, not to add retries around it.
