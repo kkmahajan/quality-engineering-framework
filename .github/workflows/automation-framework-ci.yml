@@ -415,7 +415,7 @@ jobs:
               "Playwright": os.environ["PLAYWRIGHT_DOWNLOAD"],
           }
           out = pathlib.Path("automation-parent/evidence-status/artifacts.json")
-          out.write_text(json.dumps(statuses, indent=2) + "\\n", encoding="utf-8")
+          out.write_text(json.dumps(statuses, indent=2) + "\n", encoding="utf-8")
           print(json.dumps(statuses, indent=2))
           PY
 
