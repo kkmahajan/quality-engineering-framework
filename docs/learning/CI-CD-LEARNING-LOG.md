@@ -1492,6 +1492,8 @@ Commit under test: `c7a732a0f15f08bdefae01674d2d76223997a9b5`
 | Quality gate | Failure |
 | GitHub Pages publication | Skipped |
 
+**Gate execution nuance:** The quality-gate step stopped at its initial required-job-result loop because `BUILD_RESULT=failure`. It therefore did not reach the artifact-status manifest or executed-category verification commands. The Run #84 artifact-path correction is present in the workflow source, but its runtime validation remains pending until a run has all required upstream jobs successful and reaches those checks.
+
 The Run #83 corrections are now runtime-verified:
 - The Extent wrapper did not block ordinary offline validation.
 - Playwright Chromium installation and the Playwright test command completed.
@@ -1623,6 +1625,7 @@ The parent POM pinned the compiler and Surefire plugins but did not pin the JAR 
 - [ ] Verify Maven JAR plugin resolution and sample-app packaging.
 - [ ] Verify all API, Selenium and Playwright suites execute.
 - [ ] Verify report aggregation and strict quality gate.
+- [ ] Confirm the gate reaches and passes the artifact-manifest and executed-category checks after all required upstream jobs succeed.
 - [ ] Confirm `master` remains untouched.
 
 **Session takeaway:** The pipeline must make build-tool dependencies explicit and must never confuse external repository failure with application quality.
