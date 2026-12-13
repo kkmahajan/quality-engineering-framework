@@ -13,7 +13,7 @@ on:
       - '.github/workflows/automation-framework-ci.yml'
   workflow_dispatch:
 
-# Least privilege: the test job only reads the repository. Only the publish job
+# Least privilege: jobs only read the repository. Only the publish job
 # below is granted the Pages permissions it needs.
 permissions:
   contents: read
@@ -25,8 +25,54 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  build:
+    name: Build and verify application artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: automation-parent
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: automation-parent/**/pom.xml
+
+      - name: Package sample app
+        run: mvn -B -ntp -pl sample-app -am package -DskipTests
+
+      - name: Verify application artifact and create checksum
+        shell: bash
+        run: |
+          JAR="sample-app/target/sample-app-1.0-SNAPSHOT.jar"
+          test -s "$JAR"
+          (
+            cd sample-app/target
+            sha256sum sample-app-1.0-SNAPSHOT.jar > SHA256SUMS
+            sha256sum --check SHA256SUMS
+          )
+
+      - name: Upload verified application artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sample-app-${{ github.sha }}
+          path: |
+            automation-parent/sample-app/target/sample-app-1.0-SNAPSHOT.jar
+            automation-parent/sample-app/target/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
   test:
     name: Java 21 - API, Selenium and Playwright
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -52,17 +98,26 @@ jobs:
           cache: maven
           cache-dependency-path: automation-parent/**/pom.xml
 
-      # No feature is tagged @offline, so this filter intentionally runs zero
-      # Cucumber scenarios in the reactor-wide stage; Playwright runs in its own stage.
+      # Keep the existing offline/unit validation. This runs before artifact
+      # download so Maven clean cannot remove the downloaded application JAR.
       - name: Compile and run offline tests
         run: mvn -B -ntp clean test '-Dcucumber.filter.tags=@offline'
 
-      - name: Package sample app
-        run: mvn -B -ntp -pl sample-app -am package -DskipTests
+      - name: Download verified application artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sample-app-${{ github.sha }}
+          path: automation-parent/sample-app/target
 
-      - name: Start sample app
+      - name: Verify downloaded application artifact
+        shell: bash
         run: |
-          nohup mvn -B -ntp -pl sample-app spring-boot:run > sample-app.log 2>&1 &
+          cd sample-app/target
+          sha256sum --check SHA256SUMS
+
+      - name: Start sample app from verified JAR
+        run: |
+          nohup java -jar sample-app/target/sample-app-1.0-SNAPSHOT.jar > sample-app.log 2>&1 &
           echo $! > sample-app.pid
 
       - name: Wait for app readiness
