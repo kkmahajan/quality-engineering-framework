@@ -512,8 +512,8 @@ jobs:
             exit 1
           fi
 
-          STATUS_FILE="automation-parent/gate-evidence/evidence-status/artifacts.json"
-          RESULTS_DIR="automation-parent/gate-evidence/target/combined-allure-results"
+          STATUS_FILE="gate-evidence/evidence-status/artifacts.json"
+          RESULTS_DIR="gate-evidence/target/combined-allure-results"
           test -s "$STATUS_FILE"
           test -d "$RESULTS_DIR"
 
