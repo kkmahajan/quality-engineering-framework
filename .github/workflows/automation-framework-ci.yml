@@ -322,7 +322,8 @@ jobs:
 
       - name: Install Playwright Chromium
         run: |
-          mvn -B -ntp -pl ui-tests dependency:build-classpath -Dmdep.outputFile=target/playwright-classpath.txt
+          mvn -B -ntp -pl ui-tests org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath -Dmdep.outputFile="$GITHUB_WORKSPACE/automation-parent/ui-tests/target/playwright-classpath.txt"
+          test -s ui-tests/target/playwright-classpath.txt
           java -cp "$(cat ui-tests/target/playwright-classpath.txt)" com.microsoft.playwright.CLI install --with-deps chromium
 
       - name: Run Playwright UI tests
