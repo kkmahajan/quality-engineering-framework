@@ -427,7 +427,7 @@ jobs:
           for CATEGORY in unit api selenium playwright; do
             find "automation-parent/evidence/$CATEGORY" -type f -name '*-result.json' -exec cp -n {} "$DEST/" \; 2>/dev/null || true
             find "automation-parent/evidence/$CATEGORY" -type f -name '*-container.json' -exec cp -n {} "$DEST/" \; 2>/dev/null || true
-            find "automation-parent/evidence/$CATEGORY" -type f \( -name '*.txt' -o -name '*.png' -o -name '*.jpg' -o -name '*.webp' -o -name '*.mp4' \) -exec cp -n {} "$DEST/" \; 2>/dev/null || true
+            find "automation-parent/evidence/$CATEGORY" -type f ! -name '*-result.json' ! -name '*-container.json' -exec cp -n {} "$DEST/" \; 2>/dev/null || true
           done
           echo "Combined Allure result files:"
           find "$DEST" -maxdepth 1 -type f | sort
@@ -459,30 +459,94 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Temporary orchestration job: keeps the existing publish dependency valid.
-  # A dedicated report-aggregation and quality-gate design follows in the next steps.
-  test:
-    name: Test execution summary
-    needs: [api-tests, selenium-tests, playwright-tests, report-aggregation]
-    runs-on: ubuntu-24.04
+  quality-gate:
+    name: Evaluate release quality gate
+    needs: [validate, build, api-tests, selenium-tests, playwright-tests, report-aggregation]
     if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - name: Require all test suites and report aggregation to succeed
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download aggregated evidence
+        id: evidence
+        if: always()
+        uses: actions/download-artifact@v4
+        with:
+          name: aggregated-test-reports-${{ github.run_number }}
+          path: automation-parent/gate-evidence
+        continue-on-error: true
+
+      - name: Evaluate required jobs, artifacts and executed test categories
+        if: always()
         env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
           API_RESULT: ${{ needs.api-tests.result }}
           SELENIUM_RESULT: ${{ needs.selenium-tests.result }}
           PLAYWRIGHT_RESULT: ${{ needs.playwright-tests.result }}
           REPORT_RESULT: ${{ needs.report-aggregation.result }}
+          EVIDENCE_DOWNLOAD: ${{ steps.evidence.outcome }}
         run: |
-          echo "API: $API_RESULT"
-          echo "Selenium: $SELENIUM_RESULT"
-          echo "Playwright: $PLAYWRIGHT_RESULT"
-          echo "Report aggregation: $REPORT_RESULT"
-          test "$API_RESULT" = "success"
-          test "$SELENIUM_RESULT" = "success"
-          test "$PLAYWRIGHT_RESULT" = "success"
-          test "$REPORT_RESULT" = "success"
+          set -euo pipefail
+          echo "validate: $VALIDATE_RESULT"
+          echo "build: $BUILD_RESULT"
+          echo "api-tests: $API_RESULT"
+          echo "selenium-tests: $SELENIUM_RESULT"
+          echo "playwright-tests: $PLAYWRIGHT_RESULT"
+          echo "report-aggregation: $REPORT_RESULT"
+          echo "aggregated evidence download: $EVIDENCE_DOWNLOAD"
 
+          for result in "$VALIDATE_RESULT" "$BUILD_RESULT" "$API_RESULT" "$SELENIUM_RESULT" "$PLAYWRIGHT_RESULT" "$REPORT_RESULT"; do
+            if [ "$result" != "success" ]; then
+              echo "::error::A required job did not succeed."
+              exit 1
+            fi
+          done
+
+          if [ "$EVIDENCE_DOWNLOAD" != "success" ]; then
+            echo "::error::Aggregated evidence artifact is missing or could not be downloaded."
+            exit 1
+          fi
+
+          STATUS_FILE="automation-parent/gate-evidence/evidence-status/artifacts.json"
+          RESULTS_DIR="automation-parent/gate-evidence/target/combined-allure-results"
+          test -s "$STATUS_FILE"
+          test -d "$RESULTS_DIR"
+
+          python3 - "$STATUS_FILE" <<'PY'
+          import json, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          statuses = json.loads(path.read_text(encoding="utf-8"))
+          required = ("Unit", "API", "Selenium", "Playwright")
+          failed = [name for name in required if statuses.get(name) != "success"]
+          print("Evidence artifact availability:", json.dumps(statuses, indent=2))
+          if failed:
+              raise SystemExit("Missing required evidence artifacts: " + ", ".join(failed))
+          PY
+
+          python3 automation-parent/reporting-tools/verify_results.py "$RESULTS_DIR" Unit API Selenium Playwright
+
+  # GitHub Pages must be enabled with Source: GitHub Actions in Settings > Pages.
+  # The report directory is deployed as the site root: /, /allure/, /extent/.
+  publish:
+    name: Deploy reports to GitHub Pages
+    needs: quality-gate
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Deploy HTML reports to GitHub Pages
+        id: pages
+        uses: actions/deploy-pages@v4
   # GitHub Pages must be enabled with Source: GitHub Actions in Settings > Pages.
   # The report directory is deployed as the site root: /, /allure/, /extent/.
   publish:
