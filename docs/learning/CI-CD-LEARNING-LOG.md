@@ -1684,3 +1684,77 @@ Do not keep changing JAR plugin versions: the failure is external repository thr
 - [ ] Confirm `master` remains untouched.
 
 **Session takeaway:** A version pin makes dependency selection deterministic; reliable builds also require a reachable, controlled artifact repository.
+
+
+---
+
+## Run #87 — full CI pipeline and quality gate passed (14 December 2026)
+
+Workflow: [Run #87](https://github.com/kkmahajan/quality-engineering-framework/actions/runs/49216717032)  
+Branch: `learning/ci-cd-quality-gates`  
+Commit under test: `db0e52aee165218757c6542c68bbbf7b686031dd`  
+Trigger: `workflow_dispatch`
+
+### Runtime results
+
+| Stage | Result |
+|---|---|
+| Offline validation | Success — 29 unit tests passed |
+| Application packaging | Success — JAR created and SHA-256 checked |
+| API integration/schema tests | Success — 19 tests, 0 failures, 0 errors, 0 skipped in this job |
+| Selenium UI tests | Success — 5 passed, 1 skipped; no failures/errors |
+| Playwright UI tests | Success — CRUD scenario executed, 1 passed; non-Playwright classes were skipped by selection |
+| Allure aggregation | Success |
+| Extent aggregation | Success — 58 executed, 0 failed |
+| Aggregate report artifact | Uploaded successfully |
+| Quality gate | Success — all required job results, evidence download, category manifest, and executed-category verification passed |
+| GitHub Pages publication | Skipped as expected for this manual run on the learning branch |
+
+### Evidence and integrity checks
+
+- Application artifact uploaded: `sample-app-db0e52aee165218757c6542c68bbbf7b686031dd`.
+- The build generated `SHA256SUMS`; the build job checked it, and downstream jobs downloaded the same artifact and verified its digest.
+- Separate unit, API, Selenium, and Playwright evidence artifacts were uploaded.
+- Aggregated report artifact: `aggregated-test-reports-87` (Allure + Extent + dashboard).
+- The quality-gate job downloaded the aggregate artifact and verified its SHA-256 digest.
+- The gate reached the category verification step and reported:
+  - Executed: Unit 29, API 23, Selenium 5, Playwright 1.
+  - Skipped: Unit 0, API 15, Selenium 10, Playwright 0.
+  - Every required category had at least one executed test; gate ended with `OK: every required category executed at least one test.`
+
+### Maven Central throttling assessment
+
+All jobs restored the same `setup-java-Linux-x64-maven-59552216e9c2bf03bd3de42bb1c20fe394dd061019f949441f76ce50985ac443` Maven cache key. The build then completed successfully, with no HTTP 429 in the inspected build log.
+
+This is a successful pipeline run, but it does **not** prove cold-cache resilience or that a Maven mirror/proxy has been configured. No mirror configuration was introduced in this run; the evidence supports that the restored Maven cache was available and the build completed. A cold-cache run or an explicitly validated repository strategy is still needed before declaring the earlier Maven Central throttling risk permanently resolved.
+
+### Warnings / follow-up
+
+- Selenium emitted a Selenium DevTools Protocol (CDP) compatibility warning: no matching CDP version was found for the reported Chromium version. Tests still passed, but browser/Selenium compatibility should be reviewed and the warning eliminated deliberately rather than ignored.
+- The Selenium job had one skipped test; the gate's category check passed because five Selenium tests executed successfully. Preserve visibility of skipped tests; do not interpret them as passed.
+- Playwright's tagged CRUD scenario executed successfully. Other untagged UI classes were skipped by the Playwright-specific test selection, which is expected for that job.
+
+### Lead SDET one-liners
+
+- **A green workflow is meaningful only when every required suite executed and the gate verified its evidence.**
+- **A cache hit can restore build reliability; it does not prove cold-cache reliability.**
+- **A successful run validates this execution path, not every failure mode.**
+- **A skipped test remains skipped even when the suite and pipeline are green.**
+- **Warnings that do not fail a build can still expose maintenance risks worth tracking.**
+- **A release gate is proven when it reaches and passes its evidence checks—not merely when upstream jobs turn green.**
+
+### Validation status
+
+- [x] Offline validation passed.
+- [x] App packaging, checksum generation, and artifact upload passed.
+- [x] API, Selenium, and Playwright jobs all completed successfully.
+- [x] Allure and Extent reports generated; aggregate artifact uploaded.
+- [x] Quality gate reached artifact and category checks and passed.
+- [x] GitHub Pages correctly skipped for manual run on learning branch.
+- [ ] Investigate and resolve Selenium CDP compatibility warning.
+- [ ] Review the one skipped Selenium test and document why it is skipped.
+- [ ] Validate Maven dependency resolution with a cold/empty cache or controlled repository mirror before declaring HTTP 429 risk resolved.
+- [ ] Continue failure-mode validation (intentional suite failure and missing-evidence scenarios).
+- [ ] Confirm `master` remains untouched.
+
+**Session takeaway:** Run #87 proves the complete success path, including evidence aggregation and strict quality-gate verification. It does not yet prove the pipeline is resilient to a cold Maven cache or transient Maven Central throttling.
