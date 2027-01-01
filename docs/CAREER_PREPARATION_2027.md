@@ -4,6 +4,10 @@
 **Timeline:** January–December 2027  
 **Study constraint:** Weekends only; three focused study weekends per month and one rest weekend.
 
+## Detailed execution plan
+
+The companion [detailed 36-weekend execution plan](./CAREER_PREPARATION_2027_DETAILED.md) breaks the roadmap into three study weekends per month, with specific learning objectives, implementation tasks, evidence requirements, interview questions and monthly exit gates.
+
 ## 1. Career strategy
 
 Prepare for both roles through one shared engineering foundation.
